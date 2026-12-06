@@ -1,228 +1,61 @@
-import { useEffect, useState } from "react";
+import { useCallback, useState } from "react";
 import { Link } from "react-router-dom";
+import { pageOf } from "../services/api";
+import { useApp } from "../services/context";
+import { enrichProperty, managedProperties } from "../services/demo";
+import useResource from "../services/useResource";
+import PropertyCard from "../components/PropertyCard";
+import { Dialog, Heading, Pagination, ResourceState } from "../components/UI";
 
-const API_URL =
-  "http://127.0.0.1:8000/api";
+export default function MyProperties() {
+  const { user, api, demo, updateDemo, notify } = useApp();
+  const [path, setPath] = useState("properties/");
+  const [target, setTarget] = useState(null);
+  const [busy, setBusy] = useState(false);
+  const load = useCallback(async (signal) => pageOf(await api(path, { signal })), [api, path]);
+  const resource = useResource(user.demo ? null : load);
+  const page = user.demo ? pageOf(managedProperties(demo.properties, user).map((property) => enrichProperty(property, demo.owners))) : resource.data;
 
-function MyProperties() {
-
-  const [properties, setProperties] =
-    useState([]);
-
-  const [loading, setLoading] =
-    useState(true);
-
-  useEffect(() => {
-
-    loadProperties();
-
-  }, []);
-
-  async function loadProperties() {
-
+  async function remove() {
+    setBusy(true);
     try {
-
-      const response =
-        await fetch(
-          `${API_URL}/properties/`
-        );
-
-      const data =
-        await response.json();
-
-      setProperties(data);
-
+      if (user.demo) {
+        updateDemo((state) => ({
+          ...state,
+          properties: state.properties.filter((item) => item.id !== target.id),
+          requests: state.requests.filter((item) => item.property !== target.id),
+          favorites: Object.fromEntries(Object.entries(state.favorites).map(([key, values]) =>
+            [key, values.filter((favorite) => favorite.property !== target.id)])),
+        }));
+      } else {
+        await api(`properties/${target.id}/`, { method: "DELETE" });
+        if (page.results.length === 1 && page.previous) setPath(page.previous);
+        else resource.reload();
+      }
+      notify("Property deleted.");
+      setTarget(null);
     } catch (error) {
-
-      console.error(error);
-
+      notify(error.message, "error");
     } finally {
-
-      setLoading(false);
-
+      setBusy(false);
     }
-
   }
 
-  async function deleteProperty(id) {
-
-    const confirmed =
-      window.confirm(
-        "Are you sure you want to delete this property?"
-      );
-
-    if (!confirmed) {
-      return;
-    }
-
-    try {
-
-      await fetch(
-        `${API_URL}/properties/${id}/`,
-        {
-          method: "DELETE",
-        }
-      );
-
-      setProperties(
-        properties.filter(
-          (property) =>
-            property.id !== id
-        )
-      );
-
-      alert(
-        "Property deleted successfully."
-      );
-
-    } catch (error) {
-
-      console.error(error);
-
-      alert(
-        "Failed to delete property."
-      );
-
-    }
-
-  }
-
-  return (
-    <div className="page">
-
-      <div className="page-header">
-
-        <div>
-
-          <span className="page-label">
-            PROPERTY OWNER
-          </span>
-
-          <h1>
-            My Properties
-          </h1>
-
-          <p>
-            Manage accommodation you have listed.
-          </p>
-
-        </div>
-
-        <Link
-          to="/list-property"
-          className="btn btn-primary"
-        >
-          + List Property
-        </Link>
-
-      </div>
-
-      {loading ? (
-
-        <div className="loading-box">
-
-          <div className="spinner"></div>
-
-          <h2>
-            Loading Properties...
-          </h2>
-
-        </div>
-
-      ) : properties.length === 0 ? (
-
-        <div className="empty-state">
-
-          <div>
-            🏠
-          </div>
-
-          <h3>
-            You Have No Properties
-          </h3>
-
-          <p>
-            Start by listing your first property.
-          </p>
-
-          <Link
-            to="/list-property"
-            className="btn btn-primary"
-          >
-            List Your Property
-          </Link>
-
-        </div>
-
-      ) : (
-
-        <div className="property-grid">
-
-          {properties.map(
-            (property) => (
-
-              <div
-                className="management-card"
-                key={property.id}
-              >
-
-                <div className="management-icon">
-                  🏠
-                </div>
-
-                <h3>
-                  {property.name}
-                </h3>
-
-                <p>
-                  📍 {property.location}
-                </p>
-
-                <strong>
-                  UGX{" "}
-                  {Number(
-                    property.price
-                  ).toLocaleString()}
-                  {" "}/ month
-                </strong>
-
-                <span className="status available">
-                  {property.status}
-                </span>
-
-                <div className="management-actions">
-
-                  <Link
-                    to={`/properties/${property.id}`}
-                    className="btn btn-light"
-                  >
-                    View
-                  </Link>
-
-                  <button
-                    className="btn btn-delete"
-                    onClick={() =>
-                      deleteProperty(
-                        property.id
-                      )
-                    }
-                  >
-                    Delete
-                  </button>
-
-                </div>
-
-              </div>
-
-            )
-          )}
-
-        </div>
-
-      )}
-
-    </div>
-  );
+  return <>
+    <Heading title="Manage Properties" description="View, update and organize the properties in your workspace."
+      actions={<Link className="button" to="/list-property">Add Property</Link>} />
+    <ResourceState resource={resource}>
+      {page && <><p>{page.count} properties</p>
+        <div className="property-grid">{page.results.map((property) => <PropertyCard key={property.id} property={property}
+          actions={<><Link className="button secondary" to={`/properties/${property.id}/edit`}>Edit</Link>
+            <button className="danger" onClick={() => setTarget(property)}>Delete</button></>} />)}</div>
+        {!page.results.length && <p className="panel">No properties in this workspace yet.</p>}
+        <Pagination page={page} onChange={setPath} /></>}
+    </ResourceState>
+    {target && <Dialog title="Delete property?" onClose={() => !busy && setTarget(null)}>
+      <p>Delete {target.name} and its related listing records?</p>
+      <div className="actions"><button className="danger" disabled={busy} onClick={remove}>{busy ? "Deleting…" : "Delete property"}</button>
+        <button className="secondary" disabled={busy} onClick={() => setTarget(null)}>Cancel</button></div>
+    </Dialog>}
+  </>;
 }
-
-export default MyProperties;

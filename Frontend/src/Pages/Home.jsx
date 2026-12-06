@@ -1,335 +1,57 @@
-
-import { useEffect, useState } from "react";
-import { Link } from "react-router-dom";
-import SearchBar from "../components/SearchBar";
+import { useCallback } from "react";
+import DemoAccounts from "../components/DemoAccounts";
 import PropertyCard from "../components/PropertyCard";
+import { pageOf } from "../services/api";
+import { useApp } from "../services/context";
+import { demoEnabled, enrichProperty } from "../services/demo";
+import useResource from "../services/useResource";
+import { useNavigate, Link } from "react-router-dom";
 
-const API_URL = "http://127.0.0.1:8000/api";
-
-// Images used for accommodation categories and the steps section.
-const categoryImages = [
-  {
-    name: "Houses",
-    description: "Find houses for families and individuals.",
-    type: "House",
-    image:
-      "https://images.unsplash.com/photo-1564013799919-ab600027ffc6?auto=format&fit=crop&w=700&q=80",
-  },
-  {
-    name: "Apartments",
-    description: "Explore apartments in convenient locations.",
-    type: "Apartment",
-    image:
-      "https://images.unsplash.com/photo-1522708323590-d24dbb6b0267?auto=format&fit=crop&w=700&q=80",
-  },
-  {
-    name: "Rooms",
-    description: "Find affordable rooms for individuals and students.",
-    type: "Room",
-    image:
-      "https://images.unsplash.com/photo-1611892440504-42a792e24d32?auto=format&fit=crop&w=700&q=80",
-  },
-  {
-    name: "Hostels",
-    description: "Explore convenient student accommodation.",
-    type: "Hostel",
-    image:
-      "https://images.unsplash.com/photo-1555854877-bab0e564b8d5?auto=format&fit=crop&w=700&q=80",
-  },
-];
-
-const steps = [
-  {
-    number: "01",
-    title: "Search",
-    description:
-      "Search accommodation by location, property type and budget.",
-    image:
-      "https://images.unsplash.com/photo-1486406146926-c627a92ad1ab?auto=format&fit=crop&w=500&q=80",
-    alt: "Buildings in a city",
-  },
-  {
-    number: "02",
-    title: "Compare",
-    description:
-      "View property photos, details and rental prices before choosing.",
-    image:
-      "https://images.unsplash.com/photo-1600210492486-724fe5c67fb0?auto=format&fit=crop&w=500&q=80",
-    alt: "Interior of a comfortable home",
-  },
-  {
-    number: "03",
-    title: "Contact",
-    description:
-      "Contact the property owner or agent about a suitable place.",
-    image:
-      "https://images.unsplash.com/photo-1521791136064-7986c2920216?auto=format&fit=crop&w=500&q=80",
-    alt: "People discussing an arrangement",
-  },
-];
-
-function Home() {
-  const [properties, setProperties] = useState([]);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState("");
-
-  useEffect(() => {
-    let cancelled = false;
-
-    async function loadFeaturedProperties() {
-      try {
-        setLoading(true);
-        setError("");
-
-        let nextUrl = `${API_URL}/properties/`;
-        const allProperties = [];
-
-        // Support both paginated and non-paginated Django responses.
-        while (nextUrl && !cancelled) {
-          const response = await fetch(nextUrl);
-
-          if (!response.ok) {
-            throw new Error(`API request failed: ${response.status}`);
-          }
-
-          const data = await response.json();
-
-          if (Array.isArray(data)) {
-            allProperties.push(...data);
-            nextUrl = null;
-          } else {
-            allProperties.push(...(data.results || []));
-            nextUrl = data.next || null;
-          }
-        }
-
-        if (!cancelled) {
-          const availableProperties = allProperties.filter(
-            (property) =>
-              (property.status || "available").toLowerCase() ===
-              "available"
-          );
-
-          setProperties(availableProperties);
-        }
-      } catch (err) {
-        console.error("Failed to load featured properties:", err);
-
-        if (!cancelled) {
-          setError(
-            "We could not load accommodation. Please check your connection and try again."
-          );
-        }
-      } finally {
-        if (!cancelled) {
-          setLoading(false);
-        }
-      }
-    }
-
-    loadFeaturedProperties();
-
-    return () => {
-      cancelled = true;
-    };
-  }, []);
-
-  function toggleFavorite(property) {
-    try {
-      const savedFavorites = JSON.parse(
-        localStorage.getItem("favorites") || "[]"
-      );
-
-      const alreadySaved = savedFavorites.some(
-        (item) => item.id === property.id
-      );
-
-      const updatedFavorites = alreadySaved
-        ? savedFavorites.filter((item) => item.id !== property.id)
-        : [...savedFavorites, property];
-
-      localStorage.setItem(
-        "favorites",
-        JSON.stringify(updatedFavorites)
-      );
-
-      window.dispatchEvent(new Event("storage"));
-    } catch (err) {
-      console.error("Unable to update favorites:", err);
-    }
+export default function Home() {
+  const navigate = useNavigate();
+  const { api, demo } = useApp();
+  const load = useCallback(async (signal) => pageOf(await api("properties/?status=available", { signal, publicAccess: true })), [api]);
+  const live = useResource(load);
+  const samples = demo.properties.filter((property) => property.status === "available").map((property) => enrichProperty(property, demo.owners));
+  const liveProperties = live.data?.results || [];
+  function search(event) {
+    event.preventDefault();
+    const params = new URLSearchParams(new FormData(event.currentTarget));
+    navigate(`/properties?${params}`);
   }
-
-  return (
-    <main className="home-page">
-      {/* HERO SECTION */}
-      <section className="home-hero">
-        <div className="hero-overlay"></div>
-
-        <div className="home-hero-content">
-          <span className="hero-badge">RENTALHUB UGANDA</span>
-
-          <h1>
-            Find a Place
-            <br />
-            <span>You Can Call Home</span>
-          </h1>
-
-          <p>
-            Discover houses, apartments, rooms and hostels
-            available for rent across Uganda.
-          </p>
-
-          <SearchBar />
-        </div>
-      </section>
-
-      {/* ACCOMMODATION CATEGORIES */}
-      <section className="popular-section">
-        <div className="section-heading">
-          <span>EXPLORE ACCOMMODATION</span>
-
-          <h2>Find Your Perfect Accommodation</h2>
-
-          <p>
-            Browse available rental properties and find a place
-            that matches your needs and budget.
-          </p>
-        </div>
-
-        <div className="category-grid">
-          {categoryImages.map((category) => (
-            <Link
-              key={category.type}
-              to={`/properties?type=${encodeURIComponent(category.type)}`}
-              className="category-card"
-            >
-              <img
-                src={category.image}
-                alt={category.name}
-                loading="lazy"
-                className="category-image"
-                style={{
-                  width: "100%",
-                  height: "190px",
-                  objectFit: "cover",
-                  display: "block",
-                  borderRadius: "10px",
-                }}
-              />
-
-              <h3>{category.name}</h3>
-
-              <p>{category.description}</p>
-            </Link>
-          ))}
-        </div>
-      </section>
-
-      {/* FEATURED ACCOMMODATION */}
-      <section className="popular-section featured-section">
-        <div className="section-heading">
-          <span>PLACES YOU CAN CALL HOME</span>
-
-          <h2>Featured Accommodation</h2>
-
-          <p>
-            Explore available places and compare their locations,
-            photographs and rental prices.
-          </p>
-        </div>
-
-        {loading && (
-          <div className="loading-box">
-            <div className="spinner"></div>
-            <h3>Loading Accommodation...</h3>
-            <p>Finding available properties for you.</p>
-          </div>
-        )}
-
-        {!loading && error && (
-          <div className="error-message" role="alert">
-            <p>{error}</p>
-
-            <button
-              type="button"
-              onClick={() => window.location.reload()}
-            >
-              Try Again
-            </button>
-          </div>
-        )}
-
-        {!loading && !error && properties.length === 0 && (
-          <div className="empty-state">
-            <h3>No Available Accommodation Yet</h3>
-
-            <p>
-              There are currently no available properties to display.
-              Please check again later.
-            </p>
-          </div>
-        )}
-
-        {!loading && !error && properties.length > 0 && (
-          <div className="property-grid">
-            {properties.slice(0, 6).map((property) => (
-              <PropertyCard
-                key={property.id}
-                property={property}
-                onFavorite={toggleFavorite}
-              />
-            ))}
-          </div>
-        )}
-
-        <div className="featured-actions">
-          <Link to="/properties" className="btn btn-primary">
-            View All Accommodation
-          </Link>
-        </div>
-      </section>
-
-      {/* HOW IT WORKS */}
-      <section className="how-section">
-        <div className="section-heading">
-          <span>HOW IT WORKS</span>
-
-          <h2>Find Accommodation in Three Steps</h2>
-
-          <p>
-            Your journey to finding a suitable place to stay
-            starts here.
-          </p>
-        </div>
-
-        <div className="steps-grid">
-          {steps.map((step) => (
-            <article className="step-card" key={step.number}>
-              <div className="step-number">{step.number}</div>
-
-              <img
-                src={step.image}
-                alt={step.alt}
-                loading="lazy"
-                style={{
-                  width: "100%",
-                  height: "170px",
-                  objectFit: "cover",
-                  display: "block",
-                  borderRadius: "10px",
-                  marginBottom: "16px",
-                }}
-              />
-
-              <h3>{step.title}</h3>
-
-              <p>{step.description}</p>
-            </article>
-          ))}
-        </div>
-      </section>
-    </main>
-  );
+  return <main>
+    <section className="hero"><div className="container hero-content">
+      <div className="hero-copy"><p className="location-label">Entebbe, Uganda</p>
+        <h1>Find your next place to live.</h1>
+        <p>Browse rooms, apartments and hostels across Uganda, then connect with the people who manage them.</p>
+        <Link className="button secondary" to="/how-it-works">How it works ↗</Link>
+      </div>
+      <DemoAccounts home />
+    </div></section>
+    <section className="container search-wrap">
+      <form className="search-form panel" onSubmit={search}>
+        <label>Location<input name="location" placeholder="Entebbe, Kisaasi…" /></label>
+        <label>Property type<select name="type"><option value="">All types</option><option value="hostel">Hostel</option><option value="room">Room</option><option value="apartment">Apartment</option><option value="self-contained">Self-contained</option><option value="guest">Guest house</option></select></label>
+        <label>Maximum monthly rent<input name="max" type="number" min="0" placeholder="UGX" /></label>
+        <button>Search rentals</button>
+      </form>
+    </section>
+    {liveProperties.length > 0 && <section className="container home-listings">
+      <div className="panel-heading"><h2>Live rental listings</h2><Link to="/properties?live=1">Browse live listings →</Link></div>
+      <div className="property-grid">{liveProperties.slice(0, 3).map((property) => <PropertyCard key={property.id} property={property} source="live" />)}</div>
+    </section>}
+    {demoEnabled && <section className="container home-listings">
+      <div className="panel-heading"><h2>Demo rentals across Uganda</h2><Link to="/properties?demo=1">Browse demo rentals →</Link></div>
+      <p>Sample listings with illustrative photos and monthly prices in UGX.</p>
+      <div className="property-grid">{samples.slice(0, 8).map((property) => <PropertyCard key={property.id} property={property} source="demo" />)}</div>
+    </section>}
+    {!demoEnabled && !liveProperties.length && <section className="container home-listings">
+      <p role="status">{live.loading ? "Loading rentals…" : live.error ? "Live rentals are currently unavailable." : "No live rentals are available yet."}</p>
+    </section>}
+    <section className="container public-section"><h2>Browse by property type</h2>
+      <div className="category-grid">
+        {["Hostel", "Room", "Apartment", "Guest house"].map((type) => <Link className="panel category" key={type} to={`/properties?type=${encodeURIComponent(type.toLowerCase())}`}>{type}<span aria-hidden="true">↗</span></Link>)}
+      </div>
+    </section>
+  </main>;
 }
-
-export default Home;

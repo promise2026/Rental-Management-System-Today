@@ -1,486 +1,128 @@
+import { useCallback, useState } from "react";
+import { Link, useLocation, useParams, useSearchParams } from "react-router-dom";
+import { imageUrl, money } from "../services/api";
+import { useApp } from "../services/context";
+import { canManage, demoEnabled, enrichProperty, id, managedProperties } from "../services/demo";
+import useFavorites from "../services/useFavorites";
+import useResource from "../services/useResource";
+import { Heading, ResourceState } from "../components/UI";
 
-import { useEffect, useState } from "react";
-import { Link, useParams } from "react-router-dom";
-
-const API_URL = "http://127.0.0.1:8000/api";
-const BACKEND_URL = "http://127.0.0.1:8000";
-
-function PropertyDetails() {
-  const { id } = useParams();
-
-  const [property, setProperty] = useState(null);
-  const [loading, setLoading] = useState(true);
+function InquiryForm({ property }) {
+  const { user, api, updateDemo, notify } = useApp();
+  const [type, setType] = useState("Inquiry");
+  const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
-  const [selectedImage, setSelectedImage] = useState(0);
-  const [isFavorite, setIsFavorite] = useState(false);
+  const [sent, setSent] = useState(false);
 
-  useEffect(() => {
-    async function loadProperty() {
-      try {
-        setLoading(true);
-        setError("");
-
-        const response = await fetch(`${API_URL}/properties/${id}/`);
-
-        if (!response.ok) {
-          throw new Error(
-            response.status === 404
-              ? "This property could not be found."
-              : "Unable to load this property."
-          );
-        }
-
-        const data = await response.json();
-        setProperty(data);
-        setSelectedImage(0);
-      } catch (err) {
-        console.error("Property details error:", err);
-        setError(
-          err.message ||
-            "Unable to load property. Check that Django is running."
-        );
-      } finally {
-        setLoading(false);
-      }
+  async function submit(event) {
+    event.preventDefault();
+    const form = event.currentTarget;
+    const fields = new FormData(form);
+    const text = fields.get("message").trim();
+    if (!text) { setError("Enter a message."); return; }
+    const preferred = fields.get("preferred");
+    const message = preferred ? `Viewing request for ${preferred.replace("T", " ")} (Uganda time). ${text}` : text;
+    setBusy(true);
+    setError("");
+    setSent(false);
+    try {
+      if (user.demo) updateDemo((state) => ({ ...state, requests: [{
+        id: id(), property: property.id, username: user.username, date: new Date().toISOString(),
+        type, message, status: "Pending",
+      }, ...state.requests] }));
+      else await api("inquiries/", { method: "POST", body: { property: property.id, message } });
+      form.reset();
+      setSent(true);
+      notify(type === "Booking" ? "Viewing request sent." : "Inquiry sent.");
+    } catch (problem) {
+      setError(problem.message);
+    } finally {
+      setBusy(false);
     }
-
-    if (id) {
-      loadProperty();
-    } else {
-      setError("No property ID was provided.");
-      setLoading(false);
-    }
-  }, [id]);
-
-  useEffect(() => {
-    if (!property) return;
-
-    const favorites = JSON.parse(
-      localStorage.getItem("favorites") || "[]"
-    );
-
-    setIsFavorite(
-      favorites.some(
-        (item) => Number(item.id) === Number(property.id)
-      )
-    );
-  }, [property]);
-
-  function getImages() {
-    if (Array.isArray(property?.images)) {
-      return property.images;
-    }
-
-    return [];
   }
 
-  function getImageUrl(image) {
-    if (!image) return "";
-
-    const value =
-      typeof image === "string"
-        ? image
-        : image.image_url ||
-          image.image ||
-          image.url ||
-          image.image_file ||
-          "";
-
-    if (!value) return "";
-
-    if (value.startsWith("http://") || value.startsWith("https://")) {
-      return value;
-    }
-
-    return `${BACKEND_URL}${value.startsWith("/") ? "" : "/"}${value}`;
-  }
-
-  
-function getPropertyType() {
-  return (
-    <h1>{property.name || "Property Name Not Available"}</h1>
-  );
+  return <form className="form-grid" onSubmit={submit}>
+    <label>Request type<select value={type} onChange={(event) => setType(event.target.value)}>
+      <option value="Inquiry">Property inquiry</option><option value="Booking">Book a viewing</option>
+    </select></label>
+    {type === "Booking" && <label>Preferred viewing time (Uganda)<input name="preferred" type="datetime-local" required /></label>}
+    <label>Message<textarea name="message" required maxLength={900} rows={4} /></label>
+    {error && <p className="banner error" role="alert">{error}</p>}
+    {sent && <p role="status">Request sent. <Link to="/dashboard/requests">View activity</Link></p>}
+    <button disabled={busy}>{busy ? "Sending…" : type === "Booking" ? "Request viewing" : "Send inquiry"}</button>
+  </form>;
 }
 
+function Details({ property, sample }) {
+  const { user } = useApp();
+  const location = useLocation();
+  const [selected, setSelected] = useState(0);
+  const [saving, setSaving] = useState(false);
+  const canInteract = Boolean(user) && Boolean(user.demo) === sample;
+  const favorites = useFavorites(canInteract);
+  const saved = favorites.favorites.some((item) => String(item.property) === String(property.id));
+  const images = property.images || [];
+  const owner = property.owner_details;
+  const phone = property.contact || owner?.phone_number;
+  const loginLink = <Link className="button secondary" to="/login" state={{ from: location.pathname + location.search }}>{sample ? "Choose a demo account" : "Sign in"}</Link>;
 
-  function getStatus() {
-    const status = String(property?.status || "").toLowerCase();
-
-    if (status === "available") return "Available";
-    if (status === "occupied") return "Occupied";
-    if (status === "under_review") return "Under Review";
-
-    return property?.status || "Unknown";
+  async function toggle() {
+    setSaving(true);
+    try { await favorites.toggle(property, saved); } finally { setSaving(false); }
   }
 
-  function formatPrice(price) {
-    return new Intl.NumberFormat("en-UG").format(
-      Number(price) || 0
-    );
-  }
-
-  function toggleFavorite() {
-    if (!property) return;
-
-    const favorites = JSON.parse(
-      localStorage.getItem("favorites") || "[]"
-    );
-
-    const alreadySaved = favorites.some(
-      (item) => Number(item.id) === Number(property.id)
-    );
-
-    let updatedFavorites;
-
-    if (alreadySaved) {
-      updatedFavorites = favorites.filter(
-        (item) => Number(item.id) !== Number(property.id)
-      );
-      setIsFavorite(false);
-    } else {
-      const images = getImages();
-
-      updatedFavorites = [
-        ...favorites,
-        {
-          id: property.id,
-          name: property.name,
-          location: property.location,
-          price: property.price,
-          status: property.status,
-          image: images.length > 0 ? getImageUrl(images[0]) : "",
-          property_type_details: property.property_type_details,
-        },
-      ];
-
-      setIsFavorite(true);
-    }
-
-    localStorage.setItem("favorites", JSON.stringify(updatedFavorites));
-    window.dispatchEvent(new Event("storage"));
-  }
-
-  if (loading) {
-    return (
-      <main className="page">
-        <section className="page-header">
-          <span className="page-label">PROPERTY DETAILS</span>
-          <h1>Loading property...</h1>
-          <p>Please wait while the accommodation details load.</p>
-        </section>
-      </main>
-    );
-  }
-
-  if (error || !property) {
-    return (
-      <main className="page">
-        <section className="page-header">
-          <span className="page-label">PROPERTY DETAILS</span>
-          <h1>Property not found</h1>
-          <p>
-            {error || "The requested property is not available."}
-          </p>
-          <Link to="/properties" className="btn btn-primary">
-            ← Back to Accommodation
-          </Link>
-        </section>
-      </main>
-    );
-  }
-
-  const images = getImages();
-  const mainImage = getImageUrl(images[selectedImage]);
-  const isAvailable =
-    String(property.status || "").toLowerCase() === "available";
-
-  return (
-    <main className="page">
-      <div style={{ marginBottom: "20px" }}>
-        <Link to="/properties">← Back to Accommodation</Link>
-      </div>
-
-      <section className="page-header">
-        <div>
-          <span className="page-label">{getPropertyType()}</span>
-          <h1>{property.name}</h1>
-          <p>📍 {property.location || "Location not specified"}</p>
-        </div>
-
-        <button
-          type="button"
-          onClick={toggleFavorite}
-          className="btn btn-light"
-          aria-pressed={isFavorite}
-        >
-          {isFavorite ? "♥ Saved" : "♡ Add to Favorites"}
-        </button>
+  return <>
+    <Link to={sample ? "/properties?demo=1" : "/properties?live=1"}>← Browse properties</Link>
+    {sample && <p className="banner">Sample listing. Photos and rental details are illustrative.</p>}
+    <Heading title={property.name} description={`${property.location} · ${property.property_type_details?.name || "Rental"}`}
+      actions={canInteract ? <button className="secondary" disabled={favorites.loading || favorites.error || saving} onClick={toggle}>{saved ? "Remove favorite" : "Save property"}</button> : loginLink} />
+    {favorites.error && <ResourceState resource={favorites} />}
+    <div className="detail-grid">
+      <section className="panel">
+        {images.length ? <>
+          <img className="gallery-main" src={imageUrl(images[selected] || images[0])} alt={images[selected]?.caption || property.name} />
+          <div className="gallery-thumbnails">{images.map((image, index) => <button className="secondary" key={image.id}
+            aria-label={`View photo ${index + 1}`} aria-pressed={selected === index} onClick={() => setSelected(index)}>
+            <img src={imageUrl(image)} alt="" /></button>)}</div>
+        </> : <p className="banner">Photos have not been added for this property.</p>}
+        <h2>About this property</h2>
+        <span className="pill">{property.status.replace("_", " ")}</span>
+        <p><strong>{money(property.price)}</strong> per month</p>
+        <h3>Amenities</h3>
+        {property.amenities?.length ? <ul>{[].concat(property.amenities).map((item) => <li key={item}>{item}</li>)}</ul> : <p>Amenities have not been provided.</p>}
       </section>
-
-      {/* Main property photo */}
-      <section style={{ marginBottom: "40px" }}>
-        <div
-          style={{
-            width: "100%",
-            height: "clamp(250px, 48vw, 480px)",
-            borderRadius: "16px",
-            overflow: "hidden",
-            background: "#f3f4f6",
-            position: "relative",
-          }}
-        >
-          {mainImage ? (
-            <img
-              src={mainImage}
-              alt={property.name || "Accommodation"}
-              onError={(event) => {
-                event.currentTarget.style.display = "none";
-              }}
-              style={{
-                width: "100%",
-                height: "100%",
-                objectFit: "cover",
-                display: "block",
-              }}
-            />
-          ) : (
-            <div
-              style={{
-                height: "100%",
-                display: "flex",
-                flexDirection: "column",
-                alignItems: "center",
-                justifyContent: "center",
-                color: "#6b7280",
-              }}
-            >
-              <span style={{ fontSize: "55px" }}>🏠</span>
-              <p>No property photo available</p>
-            </div>
-          )}
-
-          <span
-            style={{
-              position: "absolute",
-              top: "18px",
-              right: "18px",
-              padding: "8px 14px",
-              borderRadius: "20px",
-              background: isAvailable ? "#15803d" : "#6b7280",
-              color: "white",
-              fontWeight: "600",
-            }}
-          >
-            {getStatus()}
-          </span>
-        </div>
-
-        {/* Selectable photo thumbnails */}
-        {images.length > 0 && (
-          <div
-            style={{
-              display: "flex",
-              gap: "12px",
-              marginTop: "15px",
-              overflowX: "auto",
-              paddingBottom: "6px",
-            }}
-          >
-            {images.map((image, index) => {
-              const imageUrl = getImageUrl(image);
-
-              return (
-                <button
-                  key={image.id || index}
-                  type="button"
-                  onClick={() => setSelectedImage(index)}
-                  aria-label={`View property photo ${index + 1}`}
-                  aria-pressed={selectedImage === index}
-                  style={{
-                    width: "100px",
-                    height: "75px",
-                    flexShrink: 0,
-                    padding: 0,
-                    border:
-                      selectedImage === index
-                        ? "3px solid #2563eb"
-                        : "2px solid #ddd",
-                    borderRadius: "8px",
-                    overflow: "hidden",
-                    cursor: "pointer",
-                    background: "#f3f4f6",
-                  }}
-                >
-                  {imageUrl ? (
-                    <img
-                      src={imageUrl}
-                      alt={
-                        image.caption || `Property photo ${index + 1}`
-                      }
-                      style={{
-                        width: "100%",
-                        height: "100%",
-                        objectFit: "cover",
-                      }}
-                    />
-                  ) : (
-                    <span>🏠</span>
-                  )}
-                </button>
-              );
-            })}
-          </div>
-        )}
+      <div className="stack"><section className="panel"><h2>Owner contact</h2>
+        {owner?.owner_name && <p>{owner.owner_name}</p>}
+        {phone && <p>{sample ? phone : <a href={`tel:${phone.replace(/[^+\d]/g, "")}`}>{phone}</a>}</p>}
+        {owner?.email && <p>{sample ? owner.email : <a href={`mailto:${owner.email}`}>{owner.email}</a>}</p>}
+        {!phone && !owner?.email && <p>Contact details are unavailable.</p>}
       </section>
-
-      {/* Property information and rent */}
-      <section
-        style={{
-          display: "grid",
-          gridTemplateColumns:
-            "repeat(auto-fit, minmax(min(100%, 300px), 1fr))",
-          gap: "25px",
-          alignItems: "start",
-        }}
-      >
-        <div>
-          <div
-            style={{
-              padding: "25px",
-              borderRadius: "15px",
-              background: "white",
-              marginBottom: "25px",
-            }}
-          >
-            <span className="page-label">PROPERTY INFORMATION</span>
-            <h2>{property.name}</h2>
-
-            <div
-              style={{
-                display: "grid",
-                gridTemplateColumns:
-                  "repeat(auto-fit, minmax(140px, 1fr))",
-                gap: "22px",
-                marginTop: "20px",
-              }}
-            >
-              <div>
-                <small>Property Type</small>
-                <strong style={{ display: "block", marginTop: "5px" }}>
-                  {getPropertyType()}
-                </strong>
-              </div>
-
-              <div>
-                <small>Location</small>
-                <strong style={{ display: "block", marginTop: "5px" }}>
-                  {property.location || "Not specified"}
-                </strong>
-              </div>
-
-              <div>
-                <small>Availability</small>
-                <strong style={{ display: "block", marginTop: "5px" }}>
-                  {getStatus()}
-                </strong>
-              </div>
-
-              <div>
-                <small>Property Photos</small>
-                <strong style={{ display: "block", marginTop: "5px" }}>
-                  {images.length}
-                </strong>
-              </div>
-            </div>
-          </div>
-
-          <div
-            style={{
-              padding: "25px",
-              borderRadius: "15px",
-              background: "white",
-            }}
-          >
-            <span className="page-label">CONTACT</span>
-            <h2>Property Agent</h2>
-
-            {property.agent && (
-              <p>
-                <strong>Agent:</strong> {property.agent}
-              </p>
-            )}
-
-            {property.contact && (
-              <>
-                <p>
-                  <strong>Phone:</strong> {property.contact}
-                </p>
-                <a
-                  href={`tel:${property.contact}`}
-                  className="btn btn-primary"
-                  style={{ display: "inline-block", marginTop: "10px" }}
-                >
-                  📞 Call Agent
-                </a>
-              </>
-            )}
-
-            {!property.agent && !property.contact && (
-              <p>Contact information is not available for this property.</p>
-            )}
-          </div>
-        </div>
-
-        <aside
-          style={{
-            padding: "25px",
-            borderRadius: "15px",
-            background: "white",
-            position: "sticky",
-            top: "20px",
-          }}
-        >
-          <span className="page-label">MONTHLY RENT</span>
-          <h2 style={{ fontSize: "30px", marginBottom: "5px" }}>
-            UGX {formatPrice(property.price)}
-          </h2>
-          <p>per month</p>
-
-          <hr style={{ margin: "20px 0" }} />
-
-          <p>
-            <strong>Availability:</strong> {getStatus()}
-          </p>
-
-          {property.contact && (
-            <a
-              href={`tel:${property.contact}`}
-              className="btn btn-primary"
-              style={{
-                width: "100%",
-                display: "block",
-                boxSizing: "border-box",
-                textAlign: "center",
-                marginTop: "20px",
-              }}
-            >
-              📞 Contact Agent
-            </a>
-          )}
-
-          <button
-            type="button"
-            onClick={toggleFavorite}
-            className="btn btn-light"
-            style={{ width: "100%", marginTop: "10px" }}
-            aria-pressed={isFavorite}
-          >
-            {isFavorite ? "♥ Remove from Favorites" : "♡ Add to Favorites"}
-          </button>
-        </aside>
-      </section>
-    </main>
-  );
+      <section className="panel"><h2>Inquiries and viewings</h2>
+        {property.status !== "available" ? <p>This listing is currently unavailable for new requests.</p> : canInteract ? <InquiryForm property={property} /> : <><p>Sign in to send an inquiry or request a viewing.</p>{loginLink}</>}
+      </section></div>
+    </div>
+  </>;
 }
 
-export default PropertyDetails;
+export default function PropertyDetails() {
+  const { id: propertyId } = useParams();
+  const [params] = useSearchParams();
+  const { user, api, demo } = useApp();
+  const sample = demoEnabled && params.get("live") !== "1" && (params.get("demo") === "1" || Boolean(user?.demo));
+  const load = useCallback(async (signal) => {
+    const path = `properties/${propertyId}/`;
+    try {
+      return await api(path, { signal });
+    } catch (error) {
+      if (error.status === 404 && user && canManage(user.role)) return api(path, { signal, publicAccess: true });
+      throw error;
+    }
+  }, [api, propertyId, user]);
+  const resource = useResource(sample ? null : load);
+  const property = sample ? demo.properties.find((item) => String(item.id) === propertyId
+    && (item.status === "available" || (user?.demo && managedProperties(demo.properties, user).includes(item)))) : resource.data;
+
+  return <main className="container public-section"><ResourceState resource={resource}>
+    {property ? <Details key={`${sample}:${propertyId}`} property={sample ? enrichProperty(property, demo.owners) : property} sample={sample} /> : <p className="panel">Property unavailable.</p>}
+  </ResourceState></main>;
+}

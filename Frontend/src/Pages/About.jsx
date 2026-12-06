@@ -1,131 +1,15 @@
-function About() {
+import { Link } from "react-router-dom";
 
-  return (
-    <div className="page">
-
-      <section className="about-hero">
-
-        <span className="page-label">
-          ABOUT RENTALHUB
-        </span>
-
-        <h1>
-          Making Accommodation Search Easier
-        </h1>
-
-        <p>
-          RentalHub connects people looking for
-          accommodation with property owners and agents
-          offering rental properties.
-        </p>
-
-      </section>
-
-      <section className="about-grid">
-
-        <div className="about-card">
-
-          <div className="about-icon">
-            🔍
-          </div>
-
-          <h2>
-            Our Mission
-          </h2>
-
-          <p>
-            Our mission is to make it easier for people
-            to find suitable and affordable accommodation
-            without spending unnecessary time searching
-            through multiple sources.
-          </p>
-
-        </div>
-
-        <div className="about-card">
-
-          <div className="about-icon">
-            🏠
-          </div>
-
-          <h2>
-            For Property Owners
-          </h2>
-
-          <p>
-            Property owners and agents can advertise
-            available accommodation and connect with
-            potential tenants.
-          </p>
-
-        </div>
-
-        <div className="about-card">
-
-          <div className="about-icon">
-            🤝
-          </div>
-
-          <h2>
-            Connecting People
-          </h2>
-
-          <p>
-            RentalHub creates a convenient connection
-            between accommodation seekers and property
-            owners or agents.
-          </p>
-
-        </div>
-
-      </section>
-
-      <section className="about-values">
-
-        <div>
-
-          <span className="page-label">
-            WHY RENTALHUB?
-          </span>
-
-          <h2>
-            Simple. Convenient. Accessible.
-          </h2>
-
-        </div>
-
-        <ul>
-
-          <li>
-            ✓ Search by location
-          </li>
-
-          <li>
-            ✓ Compare rental prices
-          </li>
-
-          <li>
-            ✓ Browse different property types
-          </li>
-
-          <li>
-            ✓ Save your favourite properties
-          </li>
-
-          <li>
-            ✓ Contact property owners and agents
-          </li>
-
-          <li>
-            ✓ Advertise available accommodation
-          </li>
-
-        </ul>
-
-      </section>
-
-    </div>
-  );
+export default function About({ how = false }) {
+  return <main className="container reading">
+    <h1>{how ? "How propertyConnect works" : "About propertyConnect"}</h1>
+    {how ? <ol className="panel steps">
+      <li><h2>Find a rental</h2><p>Browse available listings by location, property type and monthly budget.</p></li>
+      <li><h2>Save your shortlist</h2><p>Sign in to save favorites and keep them with your account.</p></li>
+      <li><h2>Arrange a viewing</h2><p>Open a listing, contact the owner or send a viewing request. Track inquiries in your dashboard.</p></li>
+    </ol> : <><p>propertyConnect is a rental marketplace by Kamate Group Ltd in Entebbe, Uganda. It helps renters discover available homes and gives landlords and brokers a workspace for managing listings and inquiries.</p>
+    <p>Contact us at <a href="mailto:nkamate184@gmail.com">nkamate184@gmail.com</a> or <a href="tel:+256787360381">+256 787 360 381</a>.</p></>}
+    <div className="actions"><Link className="button" to="/properties">Browse properties</Link>
+      {!how && <Link className="button secondary" to="/how-it-works">How it works</Link>}</div>
+  </main>;
 }
-
-export default About;

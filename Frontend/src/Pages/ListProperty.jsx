@@ -1,686 +1,183 @@
+import { useCallback, useState } from "react";
+import { Link, useNavigate, useParams } from "react-router-dom";
+import { allPages, imageUrl } from "../services/api";
+import { useApp } from "../services/context";
+import { demoOwners, demoTypes, id, managedProperties } from "../services/demo";
+import useResource from "../services/useResource";
+import { Heading, ResourceState } from "../components/UI";
 
-import { useEffect, useState } from "react";
-import {
-  Link,
-  useNavigate,
-} from "react-router-dom";
-
-const API_URL =
-  "http://127.0.0.1:8000/api";
-
-function ListProperty() {
-  const navigate = useNavigate();
-
-  const [propertyTypes, setPropertyTypes] =
-    useState([]);
-
-  const [owners, setOwners] =
-    useState([]);
-
-  const [form, setForm] = useState({
-    name: "",
-    property_type: "",
-    location: "",
-    price: "",
-    owner: "",
-    agent: "",
-    status: "available",
-    contact: "",
+function readImage(file) {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(reader.result);
+    reader.onerror = () => reject(new Error("Could not read the selected image."));
+    reader.readAsDataURL(file);
   });
+}
 
-  const [images, setImages] =
-    useState([]);
+function PropertyForm({ property, types, owners }) {
+  const { user, api, updateDemo, notify } = useApp();
+  const navigate = useNavigate();
+  const [saved, setSaved] = useState(null);
+  const [files, setFiles] = useState([]);
+  const [existing, setExisting] = useState(property?.images || []);
+  const [error, setError] = useState("");
+  const [busy, setBusy] = useState(false);
 
-  const [saving, setSaving] =
-    useState(false);
-
-  useEffect(() => {
-    loadOptions();
-  }, []);
-
-  async function loadOptions() {
-    try {
-      const [
-        typesResponse,
-        ownersResponse,
-      ] = await Promise.all([
-        fetch(
-          `${API_URL}/property-types/`
-        ),
-        fetch(
-          `${API_URL}/property-owners/`
-        ),
-      ]);
-
-      if (!typesResponse.ok) {
-        throw new Error(
-          "Failed to load property types"
-        );
-      }
-
-      if (!ownersResponse.ok) {
-        throw new Error(
-          "Failed to load property owners"
-        );
-      }
-
-      const types =
-        await typesResponse.json();
-
-      const ownersData =
-        await ownersResponse.json();
-
-      setPropertyTypes(types);
-      setOwners(ownersData);
-    } catch (error) {
-      console.error(
-        "Error loading options:",
-        error
-      );
-
-      alert(
-        "Failed to load property types or owners."
-      );
-    }
-  }
-
-  function handleChange(event) {
-    const {
-      name,
-      value,
-    } = event.target;
-
-    setForm({
-      ...form,
-      [name]: value,
-    });
-  }
-
-  function handleImageChange(event) {
-    const selectedFiles =
-      Array.from(event.target.files);
-
-    if (selectedFiles.length === 0) {
-      return;
-    }
-
-    const imageFiles =
-      selectedFiles.filter((file) =>
-        file.type.startsWith("image/")
-      );
-
-    if (
-      imageFiles.length !==
-      selectedFiles.length
-    ) {
-      alert(
-        "Only image files are allowed."
-      );
-    }
-
-    setImages((previousImages) => [
-      ...previousImages,
-      ...imageFiles,
-    ]);
-
-    // Allows selecting the same file again
+  function addFiles(event) {
+    const selected = Array.from(event.target.files);
+    const allowed = selected.filter((file) => file.type.startsWith("image/") && file.size <= 5 * 1024 * 1024
+      && (!user.demo || file.size <= 512 * 1024));
+    setFiles((current) => [...current, ...allowed.map((file) => ({ key: id(), file }))]);
+    setError(allowed.length === selected.length ? "" : `Choose images under ${user.demo ? "512 KB in demo mode" : "5 MB"}.`);
     event.target.value = "";
   }
 
-  function removeImage(indexToRemove) {
-    setImages((previousImages) =>
-      previousImages.filter(
-        (_, index) =>
-          index !== indexToRemove
-      )
-    );
-  }
-
-  async function uploadImages(propertyId) {
-    if (images.length === 0) {
-      return;
-    }
-
-    for (
-      let index = 0;
-      index < images.length;
-      index++
-    ) {
-      const imageFile = images[index];
-
-      const imageData =
-        new FormData();
-
-      imageData.append(
-        "property",
-        propertyId
-      );
-
-      imageData.append(
-        "image",
-        imageFile
-      );
-
-      imageData.append(
-        "caption",
-        `Property photo ${index + 1}`
-      );
-
-      const response =
-        await fetch(
-          `${API_URL}/property-images/`,
-          {
-            method: "POST",
-            body: imageData,
-          }
-        );
-
-      if (!response.ok) {
-        const errorData =
-          await response.json();
-
-        console.error(
-          "Image upload error:",
-          errorData
-        );
-
-        throw new Error(
-          `Failed to upload image ${index + 1}`
-        );
-      }
-    }
-  }
-
-  async function handleSubmit(event) {
-    event.preventDefault();
-
-    try {
-      setSaving(true);
-
-      const propertyData = {
-        name: form.name,
-
-        property_type:
-          Number(
-            form.property_type
-          ),
-
-        location:
-          form.location,
-
-        price:
-          Number(form.price),
-
-        owner:
-          Number(form.owner),
-
-        agent:
-          form.agent,
-
-        status:
-          form.status,
-
-        contact:
-          Number(form.contact),
+  async function storeProperty(body) {
+    if (user.demo) {
+      const item = {
+        ...property, ...body, id: property?.id || id(), images: existing,
+        owner: user.role === "owner" ? (user.ownerId ?? 1) : (body.owner ?? property?.owner),
+        agent: user.role === "agent" ? user.username : body.agent || property?.agent || "",
       };
+      updateDemo((state) => ({
+        ...state, properties: property
+          ? state.properties.map((entry) => entry.id === property.id ? item : entry)
+          : [...state.properties, item],
+      }));
+      return item.id;
+    }
+    const path = property ? `properties/${property.id}/` : "properties/";
+    const item = await api(path, { method: property ? "PATCH" : "POST", body });
+    return item.id;
+  }
 
-      // Step 1: Create the property
-      const response =
-        await fetch(
-          `${API_URL}/properties/`,
-          {
-            method: "POST",
+  async function upload(propertyId, entry) {
+    if (user.demo) {
+      const image = { id: entry.key, image_url: await readImage(entry.file), caption: entry.file.name };
+      updateDemo((state) => ({ ...state,
+        properties: state.properties.map((item) => item.id === propertyId ? { ...item, images: [...item.images, image] } : item),
+      }));
+      return image;
+    }
+    const body = new FormData();
+    body.append("property", propertyId);
+    body.append("image", entry.file);
+    body.append("caption", entry.file.name.slice(0, 100));
+    return api("property-images/", { method: "POST", body });
+  }
 
-            headers: {
-              "Content-Type":
-                "application/json",
-            },
-
-            body:
-              JSON.stringify(
-                propertyData
-              ),
-          }
-        );
-
-      if (!response.ok) {
-        const data =
-          await response.json();
-
-        console.error(
-          "Property creation error:",
-          data
-        );
-
-        throw new Error(
-          "Failed to add property"
-        );
+  async function submit(event) {
+    event.preventDefault();
+    const fields = Object.fromEntries(new FormData(event.currentTarget));
+    setBusy(true);
+    setError("");
+    let propertyId = saved;
+    try {
+      if (!propertyId) {
+        const body = { ...fields, name: fields.name.trim(), location: fields.location.trim(),
+          price: Number(fields.price), property_type: Number(fields.property_type), contact: fields.contact.trim() };
+        if (fields.owner) body.owner = user.demo ? fields.owner : Number(fields.owner);
+        else delete body.owner;
+        propertyId = await storeProperty(body);
+        setSaved(propertyId);
       }
-
-      const createdProperty =
-        await response.json();
-
-      // Step 2: Upload selected images
-      await uploadImages(
-        createdProperty.id
-      );
-
-      alert(
-        images.length > 0
-          ? `Property listed successfully with ${images.length} photo(s)!`
-          : "Property listed successfully!"
-      );
-
-      navigate("/properties");
-    } catch (error) {
-      console.error(error);
-
-      alert(
-        error.message ||
-          "Failed to list property. Check your Django server."
-      );
+      const failed = [];
+      for (const entry of files) {
+        try {
+          const image = await upload(propertyId, entry);
+          setExisting((current) => [...current, image]);
+        } catch (problem) {
+          failed.push({ ...entry, error: problem.message });
+        }
+      }
+      setFiles(failed);
+      if (failed.length) {
+        setError(`Property saved. ${failed.length} photo(s) need attention. Retry the remaining files or remove them and finish.`);
+        notify("Listing saved with photo uploads pending.", "error");
+        return;
+      }
+      notify(property ? "Property updated." : "Property added.");
+      navigate("/my-properties");
+    } catch (problem) {
+      setError(problem.message);
+      notify(problem.message, "error");
     } finally {
-      setSaving(false);
+      setBusy(false);
     }
   }
 
-  return (
-    <div className="page">
-
-      <section className="page-header">
-
-        <div>
-
-          <span className="page-label">
-            PROPERTY OWNERS & AGENTS
-          </span>
-
-          <h1>
-            List Your Property
-          </h1>
-
-          <p>
-            Advertise your accommodation and
-            connect with potential tenants.
-          </p>
-
-        </div>
-
-      </section>
-
-
-      <section className="listing-section">
-
-        <div className="listing-intro">
-
-          <div className="listing-icon">
-            🏠
-          </div>
-
-          <h2>
-            Property Information
-          </h2>
-
-          <p>
-            Provide accurate information about
-            your accommodation.
-          </p>
-
-        </div>
-
-
-        <form
-          className="listing-form"
-          onSubmit={handleSubmit}
-        >
-
-          <div className="form-grid">
-
-
-            {/* Property Name */}
-
-            <div className="form-group">
-
-              <label>
-                Property Name
-              </label>
-
-              <input
-                name="name"
-                type="text"
-                placeholder="e.g. Pearl Apartments"
-                value={form.name}
-                onChange={handleChange}
-                required
-              />
-
-            </div>
-
-
-            {/* Property Type */}
-
-            <div className="form-group">
-
-              <label>
-                Property Type
-              </label>
-
-              <select
-                name="property_type"
-                value={
-                  form.property_type
-                }
-                onChange={handleChange}
-                required
-              >
-
-                <option value="">
-                  Select Property Type
-                </option>
-
-                {propertyTypes.map(
-                  (type) => (
-
-                    <option
-                      key={type.id}
-                      value={type.id}
-                    >
-                      {type.name}
-                    </option>
-
-                  )
-                )}
-
-              </select>
-
-            </div>
-
-
-            {/* Location */}
-
-            <div className="form-group">
-
-              <label>
-                Location
-              </label>
-
-              <input
-                name="location"
-                type="text"
-                placeholder="e.g. Ntinda, Kampala"
-                value={form.location}
-                onChange={handleChange}
-                required
-              />
-
-            </div>
-
-
-            {/* Monthly Rent */}
-
-            <div className="form-group">
-
-              <label>
-                Monthly Rent (UGX)
-              </label>
-
-              <input
-                name="price"
-                type="number"
-                min="0"
-                placeholder="800000"
-                value={form.price}
-                onChange={handleChange}
-                required
-              />
-
-            </div>
-
-
-            {/* Property Owner */}
-
-            <div className="form-group">
-
-              <label>
-                Property Owner
-              </label>
-
-              <select
-                name="owner"
-                value={form.owner}
-                onChange={handleChange}
-                required
-              >
-
-                <option value="">
-                  Select Owner
-                </option>
-
-                {owners.map(
-                  (owner) => (
-
-                    <option
-                      key={owner.id}
-                      value={owner.id}
-                    >
-                      {owner.owner_name}
-                    </option>
-
-                  )
-                )}
-
-              </select>
-
-            </div>
-
-
-            {/* Agent */}
-
-            <div className="form-group">
-
-              <label>
-                Agent Name
-              </label>
-
-              <input
-                name="agent"
-                type="text"
-                placeholder="Agent name"
-                value={form.agent}
-                onChange={handleChange}
-                required
-              />
-
-            </div>
-
-
-            {/* Contact */}
-
-            <div className="form-group">
-
-              <label>
-                Contact Number
-              </label>
-
-              <input
-                name="contact"
-                type="number"
-                placeholder="700000000"
-                value={form.contact}
-                onChange={handleChange}
-                required
-              />
-
-            </div>
-
-
-            {/* Availability */}
-
-            <div className="form-group">
-
-              <label>
-                Availability
-              </label>
-
-              <select
-                name="status"
-                value={form.status}
-                onChange={handleChange}
-              >
-
-                <option value="available">
-                  Available
-                </option>
-
-                <option value="under_review">
-                  Under Review
-                </option>
-
-                <option value="occupied">
-                  Occupied
-                </option>
-
-              </select>
-
-            </div>
-
-          </div>
-
-
-          {/* PROPERTY IMAGES */}
-
-          <div className="property-images-section">
-
-            <div className="images-heading">
-
-              <h2>
-                Property Photos
-              </h2>
-
-              <p>
-                Add clear photos of the
-                accommodation to help potential
-                tenants see the property.
-              </p>
-
-            </div>
-
-
-            <div className="form-group">
-
-              <label htmlFor="property-images">
-                Select Property Photos
-              </label>
-
-              <input
-                id="property-images"
-                type="file"
-                accept="image/*"
-                multiple
-                onChange={
-                  handleImageChange
-                }
-              />
-
-              <small>
-                You can select multiple photos
-                at once.
-              </small>
-
-            </div>
-
-
-            {/* IMAGE PREVIEWS */}
-
-            {images.length > 0 && (
-
-              <div className="image-preview-grid">
-
-                {images.map(
-                  (image, index) => {
-
-                    const imagePreview =
-                      URL.createObjectURL(
-                        image
-                      );
-
-                    return (
-
-                      <div
-                        className="image-preview-card"
-                        key={`${image.name}-${index}`}
-                      >
-
-                        <img
-                          src={imagePreview}
-                          alt={`Property preview ${index + 1}`}
-                        />
-
-                        <div className="image-preview-info">
-
-                          <span>
-                            {image.name}
-                          </span>
-
-                          <button
-                            type="button"
-                            onClick={() =>
-                              removeImage(
-                                index
-                              )
-                            }
-                          >
-                            Remove
-                          </button>
-
-                        </div>
-
-                      </div>
-
-                    );
-                  }
-                )}
-
-              </div>
-
-            )}
-
-          </div>
-
-
-          {/* FORM BUTTONS */}
-
-          <div className="form-actions">
-
-            <button
-              type="submit"
-              className="btn btn-primary"
-              disabled={saving}
-            >
-
-              {saving
-                ? "Publishing..."
-                : "Publish Property"}
-
-            </button>
-
-
-            <Link
-              to="/properties"
-              className="btn btn-light"
-            >
-              Cancel
-            </Link>
-
-          </div>
-
-        </form>
-
-      </section>
-
-    </div>
-  );
+  async function removeImage(image) {
+    setBusy(true);
+    try {
+      if (user.demo) {
+        updateDemo((state) => ({ ...state, properties: state.properties.map((item) => item.id === (saved || property?.id)
+          ? { ...item, images: item.images.filter((photo) => photo.id !== image.id) } : item) }));
+      } else await api(`property-images/${image.id}/`, { method: "DELETE" });
+      setExisting((current) => current.filter((item) => item.id !== image.id));
+      notify("Photo removed.");
+    } catch (problem) {
+      notify(problem.message, "error");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  const showOwner = user.role === "admin" || (user.role === "agent" && !property);
+  return <form className="panel form-grid property-form" onSubmit={submit}>
+    <fieldset disabled={busy || Boolean(saved)}>
+      <legend>Listing details</legend>
+      <label>Property name<input name="name" defaultValue={property?.name} maxLength={100} required /></label>
+      <div className="field-pair">
+        <label>Property type<select name="property_type" defaultValue={property?.property_type || ""} required>
+          <option value="">Choose a type</option>{types.map((type) => <option key={type.id} value={type.id}>{type.name}</option>)}</select></label>
+        <label>Location<input name="location" defaultValue={property?.location} maxLength={100} required /></label>
+      </div>
+      {showOwner && (owners.length ? <label>Property owner<select name="owner" defaultValue={property?.owner || ""} required>
+        <option value="">Choose an owner</option>{owners.map((owner) => <option key={owner.id} value={owner.id}>{owner.owner_name}</option>)}
+      </select></label> : <label>Property owner reference<input name="owner" type="number" min="1" defaultValue={property?.owner} required />
+        <small>Enter a confirmed owner ID. The API currently supplies no selectable owners for this account.</small></label>)}
+      {user.role === "owner" && !property && !owners.length && <p className="banner">Set up your <Link to="/dashboard/settings">ownership record</Link> before listing.</p>}
+      {user.role === "admin" && <label>Agent username<input name="agent" defaultValue={property?.agent || ""} maxLength={100} /></label>}
+      <div className="field-pair"><label>Monthly price (UGX)<input name="price" type="number" min="0" step="1" defaultValue={property?.price} required /></label>
+        <label>Contact number<input name="contact" type="tel" maxLength={20} defaultValue={property?.contact} required /></label></div>
+      <label>Status<select name="status" defaultValue={property?.status || "under_review"}>
+        <option value="under_review">Under review</option><option value="available">Available</option><option value="occupied">Occupied</option></select></label>
+    </fieldset>
+    <label>Listing photos<input type="file" accept="image/*" multiple onChange={addFiles} disabled={busy} /></label>
+    {existing.length > 0 && <div className="upload-grid">{existing.map((image) => <figure key={image.id}>
+      <img src={imageUrl(image)} alt={image.caption || "Listing photo"} />
+      <button className="secondary" type="button" disabled={busy} onClick={() => removeImage(image)}>Remove photo</button>
+    </figure>)}</div>}
+    {files.length > 0 && <ul>{files.map((entry) => <li key={entry.key}>{entry.file.name}{entry.error && ` — ${entry.error}`}
+      <button type="button" className="secondary" disabled={busy} onClick={() => setFiles((current) => current.filter((item) => item.key !== entry.key))}>Remove</button></li>)}</ul>}
+    {error && <p className="banner error" role="alert">{error}</p>}
+    <div className="actions"><button disabled={busy || (!saved && !types.length)}>
+      {busy ? "Saving…" : saved ? (files.length ? "Retry remaining uploads" : "Finish") : "Save property"}</button>
+      <Link to="/my-properties">{saved ? "Return to properties" : "Cancel"}</Link></div>
+  </form>;
 }
 
-export default ListProperty;
-
+export default function ListProperty() {
+  const { id: propertyId } = useParams();
+  const { user, api, demo } = useApp();
+  const load = useCallback(async (signal) => {
+    const [types, owners, property] = await Promise.all([
+      allPages(api, "property-types/", { signal }),
+      allPages(api, "property-owners/", { signal }),
+      propertyId ? api(`properties/${propertyId}/`, { signal }) : null,
+    ]);
+    return { types, owners, property };
+  }, [api, propertyId]);
+  const resource = useResource(user.demo ? null : load);
+  const data = user.demo ? {
+    types: demoTypes, owners: [...demoOwners, ...demo.owners], property: managedProperties(demo.properties, user).find((item) => String(item.id) === propertyId),
+  } : resource.data;
+  return <>
+    <Heading title={propertyId ? "Edit Property" : "Add Property"} description="Manage listing details, contact information and photos." />
+    <ResourceState resource={resource}>
+      {data && (propertyId && !data.property ? <p className="banner error">Property unavailable in this workspace.</p> :
+        <PropertyForm key={propertyId || "new"} {...data} />)}
+    </ResourceState>
+  </>;
+}

@@ -1,64 +1,19 @@
-function Footer() {
-  return (
-    <footer className="footer">
+import { Link } from "react-router-dom";
 
-      <div className="footer-container">
-
-        <div className="footer-brand">
-
-          <h2>
-            🏠 Rental<span>Hub</span>
-          </h2>
-
-          <p>
-            Find comfortable and affordable accommodation
-            in your preferred location.
-          </p>
-
-        </div>
-
-        <div className="footer-links">
-
-          <h3>Quick Links</h3>
-
-          <a href="/">Home</a>
-
-          <a href="/properties">
-            Find Accommodation
-          </a>
-
-      
-
-          <a href="/about">
-            About Us
-          </a>
-
-        </div>
-
-        <div className="footer-contact">
-
-          <h3>Contact</h3>
-
-          <p>📧 info@rentalhub.ug</p>
-
-          <p>📞 +256 700 000 000</p>
-
-          <p>📍 Kampala, Uganda</p>
-
-        </div>
-
-      </div>
-
-      <div className="footer-bottom">
-
-        <p>
-          © 2026 RentalHub. All rights reserved.
-        </p>
-
-      </div>
-
-    </footer>
-  );
+export default function Footer() {
+  return <footer className="site-footer">
+    <div className="container footer-grid">
+      <div><Link to="/" className="wordmark">property<span>Connect</span></Link>
+        <p>Making it easy for tenants and landlords to connect across Uganda</p></div>
+      <div><h2>Quick Links</h2><Link to="/properties">Browse Properties</Link>
+        <Link to="/how-it-works">How It Works</Link><Link to="/about">About Us</Link></div>
+      <div><h2>For Tenants</h2><Link to="/properties?type=hostel">Find a Hostel</Link>
+        <Link to="/properties?type=room">Find a Room</Link><Link to="/properties?type=apartment">Find an Apartment</Link></div>
+      <div><h2>Contact Us</h2><address>Entebbe, Uganda<br />
+        <a href="tel:+256787360381">+256 787 360 381</a>
+        <a href="mailto:nkamate184@gmail.com">nkamate184@gmail.com</a>
+      </address></div>
+    </div>
+    <div className="container copyright">© 2026 propertyConnect | All Rights Reserved | Developed by Kamate Group Ltd</div>
+  </footer>;
 }
-
-export default Footer;

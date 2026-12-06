@@ -1,244 +1,68 @@
-
-import { useEffect, useState } from "react";
-import { useSearchParams } from "react-router-dom";
-
+import { useCallback } from "react";
+import { Link, useSearchParams } from "react-router-dom";
+import { allPages } from "../services/api";
+import { useApp } from "../services/context";
+import { demoEnabled, enrichProperty } from "../services/demo";
+import useResource from "../services/useResource";
 import PropertyCard from "../components/PropertyCard";
-import FilterBar from "../components/FilterBar";
+import { Heading, Pagination, ResourceState } from "../components/UI";
 
-const API_URL = "http://127.0.0.1:8000/api";
+const PAGE_SIZE = 9;
 
-function getPropertyTypeName(property) {
-  return (
-    property.property_type_name ||
-    property.property_type_details?.name ||
-    (typeof property.property_type === "object"
-      ? property.property_type?.name
-      : "") ||
-    "Accommodation"
+export default function Properties() {
+  const { user, api, demo } = useApp();
+  const [params, setParams] = useSearchParams();
+  const query = params.get("q") || "";
+  const location = params.get("location") || "";
+  const type = params.get("type") || "";
+  const maximum = params.get("max") || "";
+  const current = Math.max(Number(params.get("page")) || 1, 1);
+  const load = useCallback((signal) => allPages(api, "properties/?status=available", { publicAccess: true, signal }), [api]);
+  const liveOnly = params.get("live") === "1";
+  const requestedDemo = demoEnabled && !liveOnly && (params.get("demo") === "1" || user?.demo);
+  const resource = useResource(requestedDemo ? null : load);
+  const showDemo = requestedDemo || (demoEnabled && !liveOnly && !resource.loading && (resource.error || !resource.data?.length));
+  const listings = showDemo ? demo.properties.filter((item) => item.status === "available").map((item) => enrichProperty(item, demo.owners)) : resource.data || [];
+  const contains = (text, needle) => String(text || "").toLowerCase().includes(needle.trim().toLowerCase());
+  const matches = listings.filter((item) =>
+    contains(item.location, location) && contains(item.property_type_details?.name, type)
+      && (!maximum || Number(item.price) <= Number(maximum))
+      && (!query || contains(`${item.name} ${item.location} ${item.property_type_details?.name || ""}`, query)),
   );
-}
+  const pageNumber = Math.min(current, Math.max(1, Math.ceil(matches.length / PAGE_SIZE)));
+  const start = (pageNumber - 1) * PAGE_SIZE;
 
-function Properties() {
-  const [searchParams] = useSearchParams();
-
-  const [properties, setProperties] = useState([]);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState("");
-
-  const [location, setLocation] = useState(
-    searchParams.get("location") || ""
-  );
-  const [propertyType, setPropertyType] = useState(
-    searchParams.get("type") || ""
-  );
-  const [maxPrice, setMaxPrice] = useState(
-    searchParams.get("maxPrice") || ""
-  );
-  const [status, setStatus] = useState("");
-  const [search, setSearch] = useState("");
-
-  useEffect(() => {
-    loadProperties();
-  }, []);
-
-  async function loadProperties() {
-    try {
-      setLoading(true);
-      setError("");
-
-      let nextUrl = `${API_URL}/properties/`;
-      const allProperties = [];
-
-      // Django REST Framework may return results in pages.
-      while (nextUrl) {
-        const response = await fetch(nextUrl);
-
-        if (!response.ok) {
-          throw new Error(`API request failed: ${response.status}`);
-        }
-
-        const data = await response.json();
-
-        if (Array.isArray(data)) {
-          allProperties.push(...data);
-          nextUrl = null;
-        } else {
-          allProperties.push(...(data.results || []));
-          nextUrl = data.next || null;
-        }
-      }
-
-      setProperties(allProperties);
-    } catch (err) {
-      console.error("Loading properties failed:", err);
-      setError(
-        "Unable to load accommodation. Check that Django is running and the API is available."
-      );
-    } finally {
-      setLoading(false);
-    }
+  function apply(event) {
+    event.preventDefault();
+    const next = new URLSearchParams(new FormData(event.currentTarget));
+    if (params.has("demo")) next.set("demo", "1");
+    if (liveOnly) next.set("live", "1");
+    setParams(next);
   }
 
-  function addFavorite(property) {
-    try {
-      const favorites = JSON.parse(
-        localStorage.getItem("favorites") || "[]"
-      );
-
-      const exists = favorites.some(
-        (item) => item.id === property.id
-      );
-
-      const updatedFavorites = exists
-        ? favorites.filter((item) => item.id !== property.id)
-        : [...favorites, property];
-
-      localStorage.setItem(
-        "favorites",
-        JSON.stringify(updatedFavorites)
-      );
-
-      window.dispatchEvent(new Event("storage"));
-
-      // Refresh cards so the heart icon updates immediately.
-      setProperties((current) => [...current]);
-    } catch (err) {
-      console.error("Could not update favorites:", err);
-    }
+  function turn(page) {
+    const next = new URLSearchParams(params);
+    next.set("page", String(page));
+    setParams(next);
   }
 
-  const filteredProperties = properties.filter((property) => {
-    const propertyName = (property.name || "").toLowerCase();
-    const propertyLocation = (property.location || "").toLowerCase();
-    const propertyStatus = (property.status || "").toLowerCase();
-    const propertyTypeValue = getPropertyTypeName(property).toLowerCase();
-    const searchValue = search.trim().toLowerCase();
-
-    const locationMatch =
-      !location ||
-      propertyLocation.includes(location.trim().toLowerCase());
-
-    const typeMatch =
-      !propertyType ||
-      propertyTypeValue.includes(propertyType.trim().toLowerCase());
-
-    const priceMatch =
-      !maxPrice || Number(property.price || 0) <= Number(maxPrice);
-
-    const statusMatch =
-      !status || propertyStatus === status.toLowerCase();
-
-    const searchMatch =
-      !searchValue ||
-      propertyName.includes(searchValue) ||
-      propertyLocation.includes(searchValue) ||
-      propertyTypeValue.includes(searchValue);
-
-    return (
-      locationMatch &&
-      typeMatch &&
-      priceMatch &&
-      statusMatch &&
-      searchMatch
-    );
-  });
-
-  return (
-    <main className="page">
-      <section className="properties-header">
-        <div>
-          <span className="page-label">RENTALHUB</span>
-          <h1>Find Accommodation</h1>
-          <p>
-            Discover houses, apartments, rooms and hostels
-            available for rent across Uganda.
-          </p>
-        </div>
-      </section>
-
-      <section className="properties-content">
-        <FilterBar
-          location={location}
-          setLocation={setLocation}
-          propertyType={propertyType}
-          setPropertyType={setPropertyType}
-          maxPrice={maxPrice}
-          setMaxPrice={setMaxPrice}
-          status={status}
-          setStatus={setStatus}
-        />
-
-        <div className="results-header">
-          <div>
-            <h2>Available Accommodation</h2>
-            <p>
-              {loading
-                ? "Loading properties..."
-                : `${filteredProperties.length} properties found`}
-            </p>
-          </div>
-
-          <input
-            className="property-search"
-            type="search"
-            placeholder="Search by name, location or type..."
-            value={search}
-            onChange={(event) => setSearch(event.target.value)}
-            aria-label="Search accommodation"
-          />
-        </div>
-
-        {loading && (
-          <div className="loading-box">
-            <div className="spinner" />
-            <h2>Loading Accommodation...</h2>
-            <p>Finding available properties for you.</p>
-          </div>
-        )}
-
-        {!loading && error && (
-          <div className="error-message" role="alert">
-            <strong>Error:</strong> {error}
-            <button type="button" onClick={loadProperties}>
-              Try Again
-            </button>
-          </div>
-        )}
-
-        {!loading && !error && filteredProperties.length === 0 && (
-          <div className="empty-state">
-            <div aria-hidden="true">⌕</div>
-            <h3>No Accommodation Found</h3>
-            <p>Try changing your search or filters.</p>
-            <button
-              type="button"
-              onClick={() => {
-                setLocation("");
-                setPropertyType("");
-                setMaxPrice("");
-                setStatus("");
-                setSearch("");
-              }}
-            >
-              Clear Filters
-            </button>
-          </div>
-        )}
-
-        {!loading && !error && filteredProperties.length > 0 && (
-          <div className="property-grid">
-            {filteredProperties.map((property) => (
-              <PropertyCard
-                key={property.id}
-                property={property}
-                onFavorite={addFavorite}
-              />
-            ))}
-          </div>
-        )}
-      </section>
-    </main>
-  );
+  return <main className="container public-section">
+    <Heading title="Browse Properties" description="Explore available rentals by location, type and monthly budget."
+      actions={user && <Link className="button secondary" to="/favorites">Saved properties</Link>} />
+    {showDemo && <p className="banner">Showing sample rental listings. <Link to="/properties?live=1">Browse live listings</Link></p>}
+    <form className="panel search-form browse-filter" onSubmit={apply} key={JSON.stringify([query, location, type, maximum])}>
+      <label>Search<input name="q" defaultValue={query} placeholder="Listing name or area" /></label>
+      <label>Location<input name="location" defaultValue={location} /></label>
+      <label>Property type<input name="type" defaultValue={type} placeholder="Hostel, room, apartment…" /></label>
+      <label>Max rent (UGX)<input name="max" type="number" min="0" defaultValue={maximum} /></label>
+      <button>Apply filters</button><Link to={liveOnly ? "/properties?live=1" : requestedDemo ? "/properties?demo=1" : "/properties"}>Clear filters</Link>
+    </form>
+    <ResourceState resource={showDemo ? {} : resource}>
+      <p role="status">{matches.length} {matches.length === 1 ? "property" : "properties"} found</p>
+      <div className="property-grid">{matches.slice(start, start + PAGE_SIZE).map((property) =>
+        <PropertyCard key={property.id} property={property} source={showDemo ? "demo" : "live"} actions={<Link to={`/properties/${property.id}?${showDemo ? "demo" : "live"}=1`}>View property →</Link>} />)}</div>
+      {!matches.length && <p className="panel">No rentals match those filters.</p>}
+      <Pagination page={{ previous: pageNumber > 1 ? pageNumber - 1 : null, next: start + PAGE_SIZE < matches.length ? pageNumber + 1 : null, count: matches.length }} onChange={turn} />
+    </ResourceState>
+  </main>;
 }
-
-export default Properties;

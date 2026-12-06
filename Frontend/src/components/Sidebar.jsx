@@ -1,31 +1,40 @@
-import { Link } from "react-router-dom";
+import { useState } from "react";
+import { Link, NavLink, Outlet } from "react-router-dom";
+import { useApp } from "../services/context";
+import { canManage, roles } from "../services/demo";
 
-function Sidebar() {
-    return (
-        <aside className="sidebar">
-            <h3>RMS</h3>
+export default function Sidebar() {
+  const { user, logout } = useApp();
+  const [signingOut, setSigningOut] = useState(false);
+  const manager = canManage(user.role);
+  const links = [
+    ["/dashboard", "Dashboard"],
+    manager ? ["/my-properties", "Properties"] : ["/properties", "Browse Rentals"],
+    user.role === "admin" && ["/dashboard/agents", "Agents"],
+    user.role === "admin" && ["/dashboard/users", "User Accounts"],
+    manager && ["/dashboard/payments", user.role === "agent" ? "Commissions & Payments" : "Payments"],
+    manager && ["/dashboard/reports", "Reports & Insights"],
+    ["/dashboard/requests", user.role === "seeker" ? "My Inquiries & Bookings" : "Requests & Bookings"],
+    ["/favorites", "Saved Properties"],
+    ["/dashboard/settings", user.role === "admin" ? "System Settings" : "Settings"],
+  ].filter(Boolean);
 
-            <nav>
-                <Link to="/">Dashboard</Link>
+  async function signOut() {
+    setSigningOut(true);
+    await logout();
+  }
 
-                <Link to="/properties">
-                    Properties
-                </Link>
-
-                <Link to="/tenants">
-                    Tenants
-                </Link>
-
-                <Link to="/payments">
-                    Payments
-                </Link>
-
-                <Link to="/login">
-                    Login
-                </Link>
-            </nav>
-        </aside>
-    );
+  return <div className="workspace">
+    <aside className="sidebar">
+      <div className="sidebar-identity"><strong>Management Panel</strong><small>{roles[user.role].portal}</small></div>
+      <nav aria-label="Management Panel">
+        {links.map(([to, label]) => <NavLink end={to === "/dashboard"} key={to} to={to}>{label}</NavLink>)}
+      </nav>
+      <button type="button" onClick={signOut} disabled={signingOut} className="secondary">{signingOut ? "Signing out…" : "Sign out"}</button>
+    </aside>
+    <main className="workspace-main">
+      {user.demo && <div className="banner">Temporary testing workspace. Changes here are saved in this browser. <Link to="/login">Switch testing role</Link></div>}
+      <Outlet />
+    </main>
+  </div>;
 }
-
-export default Sidebar;
